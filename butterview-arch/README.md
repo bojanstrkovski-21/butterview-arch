@@ -3,9 +3,9 @@
 A small, fast image viewer. The image, a strip of the folder's thumbnails
 across the top, and a status line. Nothing else.
 
-![butterview: stepping through a folder, the info panel, zoom, rotate, the menu](screenshot/butterview.webp)
+![butterview: full-window viewer with top thumbnail strip and status line](screenshot/butterview.png)
 
-```
+```bash
 butterview photo.jpg      # that image, with its folder in the strip
 butterview ~/Pictures     # a folder
 ```
@@ -28,11 +28,21 @@ file manager.
 
 The repo includes a flake:
 
+```bash
+nix run --no-write-lock-file git+https://justaguy.dev/drew/butterview -- ~/Pictures
+```
+
 [ddubs](https://gitlab.com/dwilliam62/ddubsos) runs butterview from it
 and wrote the guide to adding it to your configuration:
 [docs/nixos.md](docs/nixos.md).
 
 Anywhere else, see [Build](#build).
+
+## Keys
+
+`?` or F1 shows these on screen, and right-click has them all as a menu.
+
+### Viewing
 
 | Key | Does |
 |---|---|
@@ -40,25 +50,41 @@ Anywhere else, see [Build](#build).
 | Home / End, PgUp / PgDn | first / last, ten at a time |
 | wheel, `+` `-` | zoom, at the pointer |
 | drag | pan |
-| `f` or F11 | full screen: the picture alone, no strip or status line (Esc leaves it; `t` shows the strip anyway) |
 | `0`, `1`, double-click | fit, actual size, switch between them |
+| `f` or F11 | full screen: the picture alone, no strip or status line (Esc leaves it; `t` shows the strip anyway) |
 | `t` | thumbnail strip on / off; click a thumbnail to jump, wheel over it to scroll |
-| `i` | image info: size, dates, and for photos the camera, lens, shutter, aperture, ISO, focal length, location |
+| `i` | image info: size, dates, camera/lens/EXIF, location (click any row to copy) |
+| `p` / `]` | pause or resume an animated GIF / step to the next frame |
+
+### Editing & Actions
+
+| Key | Does |
+|---|---|
 | `r` / Shift-`r` | rotate right / left, on screen |
-| `x` | crop: a rectangle appears, drag to choose the area, Enter saves, Esc cancels |
+| `m` / Shift-`m` | flip horizontal / vertical, on screen |
+| `x` | crop: drag handles to resize, drag inside to move, `a` cycles aspect ratios (`1:1`, `16:9`, `16:10`, `4:3`, `3:2`, `21:9`; `Shift-a` flips), Enter saves, Esc cancels |
 | Ctrl-`s` | save what is on screen as a copy |
+| `y` or Ctrl-`c` | copy the image to the clipboard |
 | `w` | set as wallpaper, with your own command (see [Wallpaper](#wallpaper)) |
-| right-click | all of the above as a menu |
-| `?` or F1 | the keys, on screen (the status line points to both until one has been opened) |
-| Backspace or Enter | folder view: the folders as a tree down the left, this folder's thumbnails in a grid (see [Folders](#folders)); again closes it |
+| Del | move to the trash, after a yes in a dialog (Enter, `y` or its button; anything else keeps it) |
+
+### Files & Folders
+
+| Key | Does |
+|---|---|
+| Backspace or Enter | folder view: folder tree on the left, thumbnail grid on the right (see [Folders](#folders)); again closes it |
 | `s` | sort: by name, newest first, oldest first; remembered |
 | `.` or Ctrl-`h` | hidden files and folders shown or left out; remembered |
-| `o` | open a folder with the desktop's own dialog |
-| `y` or Ctrl-c | copy the image to the clipboard |
-| Del | move to the trash, after a yes in a dialog (Enter, `y` or its button; anything else keeps it) |
+| `o` / Shift-`o` | open an image / a folder with the desktop's own dialog (falls back to folder view if no portal) |
+| right-click | all of the above as a menu |
+| `?` or F1 | the keys, on screen |
 | `q` or Esc | quit |
 
+![butterview: info panel showing file details and metadata alongside the image](screenshot/info.png)
+
 ## Folders
+
+![butterview: folder view with directory tree on the left and thumbnail grid on the right](screenshot/folders.png)
 
 butterview shows one folder at a time, and three things move it to
 another without starting it again:
@@ -74,7 +100,7 @@ another without starting it again:
   opens its branch, its name shows it, a thumbnail opens the image, the
   wheel scrolls either side. `+` and `-` size the thumbnails. A line
   over the grid names the folder, the count and the sort order.
-  Backspace or Esc closes the view.
+  Backspace or Esc closes the view; `q` quits from it as anywhere.
 - **Right past the last image** moves on to the next sibling folder that
   holds images, from its first; Left before the first goes to the
   previous one, from its last. The status line names the folder.
@@ -83,23 +109,29 @@ Hidden folders are left out of the tree, except those on the way to the
 folder shown; `.` or Ctrl-`h` brings them in, and hidden images with
 them.
 
-The sort order, the thumbnail size and the hidden switch are kept in
+The sort order, the thumbnail size, the thumbnail strip toggle and the hidden switch are kept in
 `$XDG_STATE_HOME/butterview/state` (`~/.local/state/butterview/state`)
 between runs.
-- **`o`** asks the desktop for its folder dialog through the XDG
-  desktop portal, which has the tree, the bookmarks and a search box.
-  Where no portal backend answers, the status line says so.
+- **`o` / Shift-`o`** asks the desktop for its file or folder dialog
+  through the XDG desktop portal, which has the tree, the bookmarks and
+  a search box. `o` filters for supported images (and loads that image's
+  folder); Shift-`o` picks a folder directly. Where no portal backend
+  answers, butterview falls back to the folder view.
 - **A folder or an image dropped on the window** from a file manager is
   opened.
 
 ## Rotate and crop never touch the original
 
+![butterview: interactive 16:9 crop with drag handles and aspect ratio bar](screenshot/crop.png)
+
 Turning a picture changes what is on screen and nothing else. Saving
 (Ctrl-s, or Enter in crop) writes a new file beside the original:
 `photo-rotated.jpg`, `photo-cropped.jpg`, `photo-edited.jpg` when both,
-with `-2`, `-3` if the name is taken. PNGs stay PNG and lossless; JPEGs
-are re-encoded at quality 95, and their EXIF block is not carried over.
-Other formats are saved as PNG. The viewer then stands on the new file.
+with `-2`, `-3` if the name is taken, up to `-99`. PNGs stay PNG and
+lossless; uncropped JPEG rotations are done losslessly on DCT blocks via
+libjpeg-turbo when aligned (otherwise re-encoded at quality 95). Other
+formats are saved as PNG, a GIF as its first frame.
+The viewer then stands on the new file.
 
 ## Wallpaper
 
@@ -132,6 +164,7 @@ wallpaper = nitrogen --set-zoom-fill --save
 # Desktops
 wallpaper = plasma-apply-wallpaperimage
 wallpaper = gsettings set org.gnome.desktop.background picture-uri "file://$1"; gsettings set org.gnome.desktop.background picture-uri-dark "file://$1"
+wallpaper = f=$(realpath "$1"); for p in $(xfconf-query -c xfce4-desktop -l | grep '/last-image$'); do xfconf-query -c xfce4-desktop -p "$p" -s "$f"; done; [ -n "$p" ]
 
 # anything else: a script of yours, given the path as $1
 wallpaper = ~/.local/bin/set-wallpaper
@@ -156,12 +189,13 @@ Colors come, first found wins, from `~/.config/butterview/colors.conf`
 `key = #rrggbb`); else the GTK4 theme, read from `~/.config/gtk-4.0/gtk.css`
 the way libadwaita apps read it (following an `@import`, which is how
 KDE and COSMIC hand GTK apps their colors); else the GTK3 theme named in
-`~/.config/gtk-3.0/settings.ini`, or in xfconf on Xfce; else the desktop
+`~/.config/gtk-3.0/settings.ini`, in xfconf on Xfce, or in gsettings on
+GNOME, Budgie, Cinnamon and MATE; else the desktop
 is asked over the portal whether it is dark or light and which accent it
-uses, and a built-in dark or light set is painted with that accent. No
-GTK is linked: the theme files are text, the portal is a D-Bus call. They
-are re-read when the window gets focus, so a theme change shows the next
-time you look at it. `$XDG_CONFIG_HOME` is honored.
+uses, and a built-in set is painted with that accent (Butterbox when
+dark). No GTK is linked: the theme files are text, the portal is a D-Bus
+call. They are re-read when the window gets focus, so a theme change
+shows the next time you look at it. `$XDG_CONFIG_HOME` is honored.
 
 ## How it is built
 
@@ -192,17 +226,28 @@ session, X11 otherwise.
 
 ## Not here (yet)
 
-A folder grid, video, RAW and HEIC, resize handles on the crop
-rectangle, lossless JPEG rotation, settings, keys you define yourself.
+Video, RAW and HEIC, settings, keys you define yourself.
 
 ## Build
 
-Zig 0.16, the SDL3 development packages, libjpeg-turbo's and libdbus's:
+Zig 0.17.1, the SDL3 development packages, libjpeg-turbo's and libdbus's:
 
 ```bash
+# Debian / Ubuntu
 sudo apt install libsdl3-dev libsdl3-image-dev libsdl3-ttf-dev libturbojpeg0-dev libdbus-1-dev
+
+# Arch
+sudo pacman -S --needed zig pkgconf sdl3 sdl3_image sdl3_ttf libjpeg-turbo dbus
+
+# Fedora
+sudo dnf install zig pkgconf-pkg-config SDL3-devel SDL3_image-devel SDL3_ttf-devel turbojpeg-devel dbus-devel
+
 zig build -Doptimize=ReleaseSafe
 ```
+
+Only the Debian line is tested. butterview needs Zig 0.17: if your distro's
+`zig` is older, get 0.17.1 from [ziglang.org](https://ziglang.org/download/)
+instead.
 
 `-Dversion=0.1.0` sets what `--version` reports; the package build
 passes the release tag. Without installing anything: unpack those
@@ -238,16 +283,16 @@ and which source the colors came from.
 
 ## Support
 
-<a href="https://www.buymeacoffee.com/justaguylinux" target="_blank"><img src="https://www.buymeacoffee.com/assets/img/custom_images/orange_img.png" alt="Buy me a coffee" /></a>
+<a href='https://ko-fi.com/justaguylinux' target='_blank'><img height='36' style='border:0px;height:36px;' src='https://storage.ko-fi.com/cdn/kofi2.png?v=6' border='0' alt='Buy Me a Coffee at ko-fi.com' /></a>
 
 ## Connect
 
 - [YouTube](https://youtube.com/@justaguylinux) — tutorials and guides
 - [Butterforge](https://justaguy.dev/drew) — source code and projects
 - [Butter desktops](https://justaguy.dev/butter) — ready-to-use window manager desktops for Debian
-- [The Butter Lab](https://lab.justaguylinux.com) — Discourse forum
+- [The Butter Lab](https://butterforge.org) — Discourse forum
 - [The Churn](https://justaguylinux.chat) — community chat (Fluxer)
-- [Wiki](https://justaguy.wiki) — documentation and guides
+- [Wiki](https://wiki.justaguy.dev) — documentation and guides
 - [Mastodon](https://fosstodon.org/@justaguylinux) — @justaguylinux@fosstodon.org
 - [Butterbian](https://butterbian.org) — a maintained Debian derivative built on Debian stable
 

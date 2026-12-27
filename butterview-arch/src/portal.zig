@@ -3,8 +3,8 @@
 
 //! The XDG desktop portal, over libdbus: the one way to ask any desktop
 //! (GNOME, KDE, COSMIC, anything with a portal backend) for its color
-//! scheme and accent, and for its folder chooser. Nothing here knows
-//! which desktop it is talking to.
+//! scheme and accent, and for its file and folder chooser. Nothing here
+//! knows which desktop it is talking to.
 //!
 //! libdbus rather than a shelled-out `busctl`: a portal request lives as
 //! long as the caller's bus connection, so a one-shot command would have
@@ -13,10 +13,7 @@
 //! answers.
 
 const std = @import("std");
-pub const c = @cImport({
-    @cInclude("dbus/dbus.h");
-    @cInclude("time.h");
-});
+const c = @import("c");
 
 /// A monotonic clock in milliseconds, for deadlines.
 fn nowMs() i64 {
@@ -38,7 +35,10 @@ pub const Appearance = struct {
     accent: ?Rgb = null,
 };
 
-/// What the folder chooser came back with.
+/// Whether the FileChooser dialog should pick an image file or a folder.
+pub const OpenKind = enum { file, folder };
+
+/// What the file or folder chooser came back with.
 pub const Chosen = struct {
     /// the folder or file picked, owned by the caller; null when none
     path: ?[]u8 = null,
@@ -56,21 +56,12 @@ fn connect() ?*c.DBusConnection {
 /// Send and wait for the reply, which may be an error message (its name
 /// says which). DBusError is not used: its bitfields make it opaque to
 /// Zig, and the reply carries the same information.
-fn call(conn: *c.DBusConnection, msg: *c.DBusMessage, timeout_ms: c_int, stop: *const std.atomic.Value(bool)) ?*c.DBusMessage {
+fn call(conn: *c.DBusConnection, msg: *c.DBusMessage, timeout_ms: c_int) ?*c.DBusMessage {
     var pending: ?*c.DBusPendingCall = null;
     if (c.dbus_connection_send_with_reply(conn, msg, &pending, timeout_ms) == 0) return null;
     const p = pending orelse return null;
     defer c.dbus_pending_call_unref(p);
-    const deadline = nowMs() + timeout_ms;
-    while (nowMs() < deadline) {
-        if (stop.load(.acquire)) {
-            c.dbus_pending_call_cancel(p);
-            return null;
-        }
-        if (c.dbus_pending_call_get_completed(p) != 0) break;
-        if (c.dbus_connection_read_write_dispatch(conn, 200) == 0) return null;
-    }
-    if (c.dbus_pending_call_get_completed(p) == 0) return null;
+    c.dbus_pending_call_block(p);
     return c.dbus_pending_call_steal_reply(p);
 }
 
@@ -100,7 +91,7 @@ fn unwrapVariants(it: *c.DBusMessageIter, depth: u8) void {
 
 /// Settings.ReadOne(namespace, key); the older Read on portals that lack
 /// it. The reply is a variant (Read: a variant in a variant).
-fn readSetting(conn: *c.DBusConnection, key: [*:0]const u8, timeout_ms: c_int, stop: *const std.atomic.Value(bool)) ?*c.DBusMessage {
+fn readSetting(conn: *c.DBusConnection, key: [*:0]const u8, timeout_ms: c_int) ?*c.DBusMessage {
     const methods = [_][*:0]const u8{ "ReadOne", "Read" };
     for (methods) |m| {
         const msg = c.dbus_message_new_method_call(dest, path, "org.freedesktop.portal.Settings", m) orelse return null;
@@ -109,7 +100,7 @@ fn readSetting(conn: *c.DBusConnection, key: [*:0]const u8, timeout_ms: c_int, s
         c.dbus_message_iter_init_append(msg, &it);
         appendString(&it, "org.freedesktop.appearance");
         appendString(&it, key);
-        const reply = call(conn, msg, timeout_ms, stop) orelse return null;
+        const reply = call(conn, msg, timeout_ms) orelse return null;
         if (c.dbus_message_get_type(reply) != c.DBUS_MESSAGE_TYPE_ERROR) return reply;
         // an unknown method means an older portal: try the next name; any
         // other error (no portal, no such key) is the answer
@@ -164,16 +155,15 @@ pub fn parseAccent(reply: *c.DBusMessage) ?Rgb {
 /// Color scheme and accent color, or what the desktop does not say.
 /// Blocks for the round trip; `timeout_ms` bounds a portal that has to be
 /// started first.
-pub fn appearance(timeout_ms: c_int, stop: *const std.atomic.Value(bool)) Appearance {
+pub fn appearance(timeout_ms: c_int) Appearance {
     var out: Appearance = .{};
     const conn = connect() orelse return out;
     defer disconnect(conn);
-    if (readSetting(conn, "color-scheme", timeout_ms, stop)) |reply| {
+    if (readSetting(conn, "color-scheme", timeout_ms)) |reply| {
         defer c.dbus_message_unref(reply);
         out.scheme = parseScheme(reply);
     }
-    if (stop.load(.acquire)) return out;
-    if (readSetting(conn, "accent-color", timeout_ms, stop)) |reply| {
+    if (readSetting(conn, "accent-color", timeout_ms)) |reply| {
         defer c.dbus_message_unref(reply);
         out.accent = parseAccent(reply);
     }
@@ -252,8 +242,8 @@ const Request = struct {
 
     /// Make the call and wait for the desktop's answer, up to `timeout_ms`.
     /// Null when the call itself could not be made.
-    fn send(r: Request, gpa: std.mem.Allocator, conn: *c.DBusConnection, msg: *c.DBusMessage, timeout_ms: i64, stop: *const std.atomic.Value(bool)) ?Answer {
-        const reply = call(conn, msg, 30_000, stop) orelse return null;
+    fn send(r: Request, gpa: std.mem.Allocator, conn: *c.DBusConnection, msg: *c.DBusMessage, timeout_ms: i64) ?Answer {
+        const reply = call(conn, msg, 30_000) orelse return null;
         if (c.dbus_message_get_type(reply) == c.DBUS_MESSAGE_TYPE_ERROR) {
             // no portal running and none to start, or one without a
             // backend for this: the interface is simply not there
@@ -288,7 +278,6 @@ const Request = struct {
 
         const deadline = nowMs() + timeout_ms;
         while (nowMs() < deadline) {
-            if (stop.load(.acquire)) return .{ .code = 1 };
             if (c.dbus_connection_read_write(conn, 200) == 0) return .{ .code = 2 }; // disconnected
             while (c.dbus_connection_pop_message(conn)) |m| {
                 if (c.dbus_message_is_signal(m, "org.freedesktop.portal.Request", "Response") == 0) {
@@ -357,37 +346,122 @@ fn uriPath(gpa: std.mem.Allocator, uri: []const u8) ?[]u8 {
     return out.toOwnedSlice(gpa) catch null;
 }
 
-/// FileChooser.OpenFile for a folder (or an image inside one): the
-/// desktop's own dialog, opened on `start`, placed over `parent`. Blocks
-/// until the answer or `timeout_ms`.
-pub fn chooseFolder(gpa: std.mem.Allocator, start: ?[]const u8, parent: [*:0]const u8, stop: *const std.atomic.Value(bool), timeout_ms: i64) Chosen {
-    const conn = connect() orelse return .{ .status = .unavailable };
-    defer disconnect(conn);
-    const req = Request.begin(gpa, conn) orelse return .{};
-    defer req.deinit(gpa);
+const FilterRule = struct {
+    /// 0 = glob pattern, 1 = MIME type (per org.freedesktop.portal.FileChooser).
+    kind: u32,
+    pattern: [*:0]const u8,
+};
 
-    const msg = c.dbus_message_new_method_call(dest, path, "org.freedesktop.portal.FileChooser", "OpenFile") orelse return .{};
-    defer c.dbus_message_unref(msg);
+const Filter = struct {
+    name: [*:0]const u8,
+    rules: []const FilterRule,
+};
+
+const image_rules = [_]FilterRule{
+    // MIME types match case-insensitively and by content on GTK/KDE portals.
+    .{ .kind = 1, .pattern = "image/png" },
+    .{ .kind = 1, .pattern = "image/jpeg" },
+    .{ .kind = 1, .pattern = "image/webp" },
+    .{ .kind = 1, .pattern = "image/gif" },
+    .{ .kind = 1, .pattern = "image/bmp" },
+    .{ .kind = 1, .pattern = "image/tiff" },
+    .{ .kind = 1, .pattern = "image/avif" },
+    .{ .kind = 1, .pattern = "image/jxl" },
+    .{ .kind = 1, .pattern = "image/svg+xml" },
+    .{ .kind = 1, .pattern = "image/x-tga" },
+    .{ .kind = 1, .pattern = "image/x-targa" },
+    .{ .kind = 1, .pattern = "image/qoi" },
+    // Glob fallbacks for newer/uncommon formats in case shared-mime-info lacks them.
+    .{ .kind = 0, .pattern = "*.avif" },
+    .{ .kind = 0, .pattern = "*.AVIF" },
+    .{ .kind = 0, .pattern = "*.jxl" },
+    .{ .kind = 0, .pattern = "*.JXL" },
+    .{ .kind = 0, .pattern = "*.qoi" },
+    .{ .kind = 0, .pattern = "*.QOI" },
+    .{ .kind = 0, .pattern = "*.tga" },
+    .{ .kind = 0, .pattern = "*.TGA" },
+};
+
+const all_rules = [_]FilterRule{
+    .{ .kind = 0, .pattern = "*" },
+};
+
+const image_filters = [_]Filter{
+    .{ .name = "Images", .rules = &image_rules },
+    .{ .name = "All files", .rules = &all_rules },
+};
+
+fn appendDictEntryFilters(dict: *c.DBusMessageIter, filters: []const Filter) void {
+    // filters: a(sa(us))
+    var entry: c.DBusMessageIter = undefined;
+    var variant: c.DBusMessageIter = undefined;
+    var filters_arr: c.DBusMessageIter = undefined;
+    _ = c.dbus_message_iter_open_container(dict, c.DBUS_TYPE_DICT_ENTRY, null, &entry);
+    appendString(&entry, "filters");
+    _ = c.dbus_message_iter_open_container(&entry, c.DBUS_TYPE_VARIANT, "a(sa(us))", &variant);
+    _ = c.dbus_message_iter_open_container(&variant, c.DBUS_TYPE_ARRAY, "(sa(us))", &filters_arr);
+    for (filters) |f| {
+        var f_struct: c.DBusMessageIter = undefined;
+        var rules_arr: c.DBusMessageIter = undefined;
+        _ = c.dbus_message_iter_open_container(&filters_arr, c.DBUS_TYPE_STRUCT, null, &f_struct);
+        appendString(&f_struct, f.name);
+        _ = c.dbus_message_iter_open_container(&f_struct, c.DBUS_TYPE_ARRAY, "(us)", &rules_arr);
+        for (f.rules) |rule| {
+            var r_struct: c.DBusMessageIter = undefined;
+            var k: u32 = rule.kind;
+            _ = c.dbus_message_iter_open_container(&rules_arr, c.DBUS_TYPE_STRUCT, null, &r_struct);
+            _ = c.dbus_message_iter_append_basic(&r_struct, c.DBUS_TYPE_UINT32, @ptrCast(&k));
+            appendString(&r_struct, rule.pattern);
+            _ = c.dbus_message_iter_close_container(&rules_arr, &r_struct);
+        }
+        _ = c.dbus_message_iter_close_container(&f_struct, &rules_arr);
+        _ = c.dbus_message_iter_close_container(&filters_arr, &f_struct);
+    }
+    _ = c.dbus_message_iter_close_container(&variant, &filters_arr);
+    _ = c.dbus_message_iter_close_container(&entry, &variant);
+    _ = c.dbus_message_iter_close_container(dict, &entry);
+}
+
+fn buildOpenMessage(gpa: std.mem.Allocator, kind: OpenKind, start: ?[]const u8, parent: [*:0]const u8, token: [*:0]const u8) ?*c.DBusMessage {
+    const msg = c.dbus_message_new_method_call(dest, path, "org.freedesktop.portal.FileChooser", "OpenFile") orelse return null;
     var it: c.DBusMessageIter = undefined;
     c.dbus_message_iter_init_append(msg, &it);
     appendString(&it, parent);
-    appendString(&it, "Open a folder");
+    appendString(&it, if (kind == .folder) "Open a folder" else "Open an image");
     var dict: c.DBusMessageIter = undefined;
     _ = c.dbus_message_iter_open_container(&it, c.DBUS_TYPE_ARRAY, "{sv}", &dict);
-    appendDictEntryString(&dict, "handle_token", req.token.ptr);
+    appendDictEntryString(&dict, "handle_token", token);
     appendDictEntryString(&dict, "accept_label", "Open");
-    appendDictEntryBool(&dict, "directory", true);
+    if (kind == .folder) {
+        appendDictEntryBool(&dict, "directory", true);
+    } else {
+        appendDictEntryFilters(&dict, &image_filters);
+    }
     appendDictEntryBool(&dict, "modal", true);
     if (start) |s| {
-        const z = gpa.dupeZ(u8, s) catch null;
+        const z = gpa.dupeSentinel(u8, s, 0) catch null;
         if (z) |zz| {
             defer gpa.free(zz);
             appendDictEntryBytes(&dict, "current_folder", zz);
         }
     }
     _ = c.dbus_message_iter_close_container(&it, &dict);
+    return msg;
+}
 
-    const answer = req.send(gpa, conn, msg, timeout_ms, stop) orelse return .{};
+/// FileChooser.OpenFile for an image file or a folder: the desktop's own
+/// dialog, opened on `start`, placed over `parent`. Blocks until the
+/// answer or `timeout_ms`.
+pub fn choose(gpa: std.mem.Allocator, kind: OpenKind, start: ?[]const u8, parent: [*:0]const u8, timeout_ms: i64) Chosen {
+    const conn = connect() orelse return .{ .status = .unavailable };
+    defer disconnect(conn);
+    const req = Request.begin(gpa, conn) orelse return .{};
+    defer req.deinit(gpa);
+
+    const msg = buildOpenMessage(gpa, kind, start, parent, req.token.ptr) orelse return .{};
+    defer c.dbus_message_unref(msg);
+
+    const answer = req.send(gpa, conn, msg, timeout_ms) orelse return .{};
     defer if (answer.signal) |m| c.dbus_message_unref(m);
     switch (answer.code) {
         0 => {},
@@ -423,4 +497,74 @@ pub fn chooseFolder(gpa: std.mem.Allocator, start: ?[]const u8, parent: [*:0]con
         return .{ .path = p, .status = .chosen };
     }
     return .{};
+}
+
+test "buildOpenMessage marshals file filters and folder options" {
+    const alloc = std.testing.allocator;
+
+    const file_msg = buildOpenMessage(alloc, .file, "/tmp", "", "tok1") orelse return error.OutOfMemory;
+    defer c.dbus_message_unref(file_msg);
+    try std.testing.expectEqualStrings("ssa{sv}", std.mem.span(c.dbus_message_get_signature(file_msg)));
+
+    var it: c.DBusMessageIter = undefined;
+    try std.testing.expect(c.dbus_message_iter_init(file_msg, &it) != 0);
+    // parent, title
+    try std.testing.expect(c.dbus_message_iter_next(&it) != 0);
+    var title: ?[*:0]const u8 = null;
+    c.dbus_message_iter_get_basic(&it, @ptrCast(&title));
+    try std.testing.expectEqualStrings("Open an image", std.mem.span(title.?));
+    try std.testing.expect(c.dbus_message_iter_next(&it) != 0);
+
+    var dict: c.DBusMessageIter = undefined;
+    c.dbus_message_iter_recurse(&it, &dict);
+    var saw_filters = false;
+    var saw_directory = false;
+    while (c.dbus_message_iter_get_arg_type(&dict) == c.DBUS_TYPE_DICT_ENTRY) : (_ = c.dbus_message_iter_next(&dict)) {
+        var entry: c.DBusMessageIter = undefined;
+        c.dbus_message_iter_recurse(&dict, &entry);
+        var key: ?[*:0]const u8 = null;
+        c.dbus_message_iter_get_basic(&entry, @ptrCast(&key));
+        const k = std.mem.span(key.?);
+        if (std.mem.eql(u8, k, "filters")) {
+            saw_filters = true;
+            try std.testing.expect(c.dbus_message_iter_next(&entry) != 0);
+            var v: c.DBusMessageIter = undefined;
+            c.dbus_message_iter_recurse(&entry, &v);
+            const sig = c.dbus_message_iter_get_signature(&v);
+            defer c.dbus_free(sig);
+            try std.testing.expectEqualStrings("a(sa(us))", std.mem.span(sig));
+        } else if (std.mem.eql(u8, k, "directory")) {
+            saw_directory = true;
+        }
+    }
+    try std.testing.expect(saw_filters);
+    try std.testing.expect(!saw_directory);
+
+    const dir_msg = buildOpenMessage(alloc, .folder, "/tmp", "", "tok2") orelse return error.OutOfMemory;
+    defer c.dbus_message_unref(dir_msg);
+    try std.testing.expectEqualStrings("ssa{sv}", std.mem.span(c.dbus_message_get_signature(dir_msg)));
+
+    var dit: c.DBusMessageIter = undefined;
+    try std.testing.expect(c.dbus_message_iter_init(dir_msg, &dit) != 0);
+    try std.testing.expect(c.dbus_message_iter_next(&dit) != 0);
+    var dtitle: ?[*:0]const u8 = null;
+    c.dbus_message_iter_get_basic(&dit, @ptrCast(&dtitle));
+    try std.testing.expectEqualStrings("Open a folder", std.mem.span(dtitle.?));
+    try std.testing.expect(c.dbus_message_iter_next(&dit) != 0);
+
+    var ddict: c.DBusMessageIter = undefined;
+    c.dbus_message_iter_recurse(&dit, &ddict);
+    var dir_saw_filters = false;
+    var dir_saw_directory = false;
+    while (c.dbus_message_iter_get_arg_type(&ddict) == c.DBUS_TYPE_DICT_ENTRY) : (_ = c.dbus_message_iter_next(&ddict)) {
+        var entry: c.DBusMessageIter = undefined;
+        c.dbus_message_iter_recurse(&ddict, &entry);
+        var key: ?[*:0]const u8 = null;
+        c.dbus_message_iter_get_basic(&entry, @ptrCast(&key));
+        const k = std.mem.span(key.?);
+        if (std.mem.eql(u8, k, "filters")) dir_saw_filters = true;
+        if (std.mem.eql(u8, k, "directory")) dir_saw_directory = true;
+    }
+    try std.testing.expect(!dir_saw_filters);
+    try std.testing.expect(dir_saw_directory);
 }

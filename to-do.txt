@@ -31,18 +31,14 @@ None
 
 ## Items
 
-Fixes in butterview-arch. Not sent upstream yet.
+butterview-arch is synced to upstream v0.6.3.
 
-- [x] Thumbnails: mark a queued thumb as loading, and destroy the old texture before replacing it
-- [x] One-frame GIF: stop the 5 ms wake once the decoder is finished
-- [x] Saving a GIF: write the frame on screen, not IMG_Load's still decode
-- [x] Short JPEG APP1: do not slice a segment shorter than the Exif header
-- [x] Save names: do not overwrite photo-rotated-99.jpg when every name is taken
-- [x] Portal threads: stop and join the folder dialog and the appearance query before SDL_Quit
-- [x] Folder probe: skip hidden names when hidden is off, and do not treat a scan cap of zero as an empty folder
-- [x] Theme rgb(): clamp each channel to 0..255
-- [x] Paths: free a path once no item and no in-flight job still uses that id
-- [x] Folder view: q quits, Esc and Backspace close the view
-- [x] Arch package: PKGBUILD writes into build/, and ensure-zig.install supplies mise and Zig 0.16 only for the build
-- [x] No-file launch opens the folder view; a real image still opens
-- [ ] Send drafts/issues/ upstream (five files, one issue)
+- [x] Sync to v0.6.3, which covers most of the earlier review fixes
+- [x] No-file launch opens the folder view; a real image still opens (our one source change)
+- [x] Build and package with Zig 0.17.1; mise.toml and ensure-zig.install removed
+- [x] Send drafts/issues/ upstream: closed, overtaken by v0.6.3. Do not send those files as they are.
+
+Optional, not in the tree (dropped in the sync):
+
+- [ ] Saving a GIF writes the frame on screen (upstream saves the first frame, as its README says)
+- [ ] Join the portal threads before SDL_Quit (check that quitting still has a problem first)

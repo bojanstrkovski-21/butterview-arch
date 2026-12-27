@@ -1,9 +1,9 @@
 #!/bin/bash
-# zig_build.sh -- build our tree with the Zig 0.16.0 pinned at the workspace root.
+# zig_build.sh -- build our tree with Arch extra/zig (0.17).
 # From the workspace root:
 #   bash install-scripts/zig_build.sh
 #
-# Extra arguments are passed to `zig build` (for example `-Dversion=0.4.5`).
+# Extra arguments are passed to `zig build` (for example `-Dversion=0.6.3`).
 # The binary lands in butterview-arch/zig-out/bin/butterview.
 set -euo pipefail
 
@@ -14,10 +14,10 @@ if [ ! -f "$src/build.zig" ]; then
   echo "zig_build.sh: $src/build.zig is missing." >&2
   exit 1
 fi
-if ! command -v mise >/dev/null 2>&1; then
-  echo "zig_build.sh: mise is not on PATH. Run install-scripts/deps.sh first." >&2
+if ! command -v zig >/dev/null 2>&1; then
+  echo "zig_build.sh: zig is not on PATH. Run install-scripts/deps.sh first." >&2
   exit 1
 fi
 
 cd "$src"
-exec mise exec -- zig build -Doptimize=ReleaseSafe "$@"
+exec zig build -Doptimize=ReleaseSafe "$@"

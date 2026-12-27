@@ -12,9 +12,7 @@
 # glibc is not in either list. It is already a dependency of the base
 # package on every Arch install.
 #
-# mise is installed with the required packages. Only after that does this
-# script look for Zig. The compiler is Zig 0.16.0 from mise, pinned in
-# mise.toml at the workspace root. extra/zig is 0.17 and is not installed.
+# The compiler is Arch extra/zig, which is 0.17.
 #
 # Exit status: 0 = done or nothing missing, 3 = declined, 130 = cancelled.
 set -euo pipefail
@@ -43,7 +41,7 @@ fi
 #   libjpeg-turbo -> libturbojpeg.pc
 #   dbus -> dbus-1.pc
 required_pkgs=(
-  mise
+  zig
   pkgconf
   sdl3
   sdl3_image
@@ -112,52 +110,19 @@ install_missing() {
   sudo pacman -S --needed --noconfirm -- "${missing[@]}"
 }
 
-# mise has to be on PATH before Zig is considered. A zig binary already on
-# PATH is not enough: extra/zig is 0.17, and this tree needs 0.16.0.
-ensure_zig() {
-  if ! command -v mise >/dev/null 2>&1; then
-    echo "deps.sh: mise is not installed, so Zig was not checked." >&2
-    return 3
-  fi
-  local root selected
-  root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-  selected=$(cd "$root" && mise current zig 2>/dev/null || true)
-  if [[ $selected == 0.16.* ]]; then
-    echo "Zig $selected is already selected for this project."
-    (cd "$root" && mise exec -- zig version)
-    return 0
-  fi
-  echo "Zig 0.16 is not selected here (mise current: ${selected:-none})."
-  local rc=0
-  confirm "Install Zig 0.16.0 with mise and pin it for this project? [y/N] " || rc=$?
-  if [ "$rc" -ne 0 ]; then
-    echo "Skipped Zig."
-    return "$rc"
-  fi
-  (cd "$root" && MISE_YES=1 mise use --pin zig@0.16.0)
-  (cd "$root" && mise exec -- zig version)
-}
-
 echo "glibc is part of base ($(pacman -Q glibc | awk '{print $2}')). Not installed by this script."
-echo "extra/zig is Zig 0.17 and is not used. Zig 0.16.0 comes from mise, after mise itself is installed."
 echo
 
 req_rc=0
 install_missing "Required" "${required_pkgs[@]}" || req_rc=$?
 echo
-zig_rc=0
-ensure_zig || zig_rc=$?
-echo
 opt_rc=0
 install_missing "Optional" "${optional_pkgs[@]}" || opt_rc=$?
 
-if [ "$req_rc" -eq 130 ] || [ "$zig_rc" -eq 130 ] || [ "$opt_rc" -eq 130 ]; then
+if [ "$req_rc" -eq 130 ] || [ "$opt_rc" -eq 130 ]; then
   exit 130
 fi
 if [ "$req_rc" -ne 0 ]; then
   exit "$req_rc"
-fi
-if [ "$zig_rc" -ne 0 ]; then
-  exit "$zig_rc"
 fi
 exit 0

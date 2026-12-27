@@ -4,9 +4,7 @@
 # makepkg requires this file to stay in the root. Sources, the package
 # tree, and the finished package go in build/. makepkg reads those three
 # paths after this file is sourced, so the directory has to exist here.
-# build() runs ensure-zig.install. That installs mise when it is missing,
-# then Zig 0.16.0 through mise when this tree does not already have it.
-# Arch extra/zig is 0.17 and is not used. Zig is not a runtime dependency.
+# The compiler is Arch extra/zig (0.17). Zig is not a runtime dependency.
 if [[ -z ${startdir} ]]; then
   echo "PKGBUILD: run makepkg from the repository root" >&2
   exit 1
@@ -19,8 +17,8 @@ PKGDEST="${startdir}/build"
 SRCDEST="${startdir}/build"
 
 pkgname=butterview
-pkgver=0.4.5
-pkgrel=2
+pkgver=0.6.3
+pkgrel=1
 pkgdesc="Small, fast image viewer on SDL3"
 arch=('x86_64')
 url="https://justaguy.dev/drew/butterview"
@@ -34,7 +32,7 @@ depends=(
   'fontconfig'
 )
 makedepends=(
-  'mise'
+  'zig>=0.17.1'
   'pkgconf'
   'imagemagick'
   'librsvg'
@@ -55,19 +53,8 @@ prepare() {
 }
 
 build() {
-  local zig ver
-  bash "$startdir/ensure-zig.install" "$startdir"
-  zig="$(cd "$startdir" && mise which zig)"
-  ver="$("$zig" version)"
-  case "$ver" in
-    0.16.*) ;;
-    *)
-      echo "butterview needs Zig 0.16, found ${ver:-nothing}" >&2
-      return 1
-      ;;
-  esac
   cd "$srcdir/$pkgname"
-  "$zig" build \
+  zig build \
     -Doptimize=ReleaseSafe \
     -Dversion="$pkgver" \
     --prefix "$srcdir/stage/usr"

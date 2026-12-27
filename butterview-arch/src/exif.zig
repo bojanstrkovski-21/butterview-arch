@@ -102,9 +102,9 @@ pub fn parse(d: []const u8) Info {
         const marker = d[i + 1];
         const seg: usize = (@as(usize, d[i + 2]) << 8) | d[i + 3];
         if (marker == 0xda) return info;
-        const next = std.math.add(usize, i + 2, seg) catch return info;
-        if (marker == 0xe1 and seg >= 8 and i + 10 <= d.len and i + 10 <= next and std.mem.eql(u8, d[i + 4 .. i + 10], "Exif\x00\x00")) {
-            const body = d[i + 10 .. @min(d.len, next)];
+        // the segment must at least hold its length and the Exif header
+        if (marker == 0xe1 and seg >= 8 and i + 10 <= d.len and std.mem.eql(u8, d[i + 4 .. i + 10], "Exif\x00\x00")) {
+            const body = d[i + 10 .. @min(d.len, i + 2 + seg)];
             if (body.len < 8) return info;
             const t: Tiff = .{ .d = body, .le = body[0] == 'I' };
             info.found = true;
@@ -171,8 +171,7 @@ pub fn parse(d: []const u8) Info {
             }
             return info;
         }
-        if (next > d.len) return info;
-        i = next;
+        i += 2 + seg;
     }
     return info;
 }

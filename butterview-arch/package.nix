@@ -1,17 +1,17 @@
-{ lib, stdenv, zig_0_16, pkg-config, makeWrapper
+{ lib, stdenv, zig_0_17, pkg-config, makeWrapper
 , sdl3, sdl3-image, sdl3-ttf, libjpeg_turbo, dbus
 , fontconfig, wl-clipboard, xclip, xdg-utils, glib
 , imagemagick, librsvg }:
 
 stdenv.mkDerivation (finalAttrs: {
   pname = "butterview";
-  version = "0.4.5";
+  version = "0.6.3";
 
   # When used outside this checkout, replace with:
   # src = fetchzip { url = "https://justaguy.dev/drew/butterview/archive/v${finalAttrs.version}.tar.gz"; hash = ""; };
   src = ./.;
 
-  nativeBuildInputs = [ zig_0_16.hook pkg-config makeWrapper imagemagick librsvg ];
+  nativeBuildInputs = [ zig_0_17.hook pkg-config makeWrapper imagemagick librsvg ];
   buildInputs = [ sdl3 sdl3-image sdl3-ttf libjpeg_turbo dbus ];
 
   # zig.hook already passes -Dcpu=baseline and --prefix $out.

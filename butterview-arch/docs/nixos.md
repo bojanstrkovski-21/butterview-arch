@@ -21,7 +21,7 @@ on its `PATH` at runtime.
 ## Requirements
 
 - Flakes enabled: `experimental-features = nix-command flakes`.
-- A nixpkgs that carries `zig_0_16`, `sdl3`, `sdl3-image` and `sdl3-ttf`.
+- A nixpkgs that carries `zig_0_17`, `sdl3`, `sdl3-image` and `sdl3-ttf`.
   That means a reasonably current unstable; a stable channel older than those
   attributes will fail to evaluate.
 
@@ -29,7 +29,7 @@ The build's inputs, for reference:
 
 | Kind                         | Packages                                                                 |
 | ---------------------------- | ------------------------------------------------------------------------ |
-| build                        | `zig_0_16` (hook), `pkg-config`, `makeWrapper`, `imagemagick`, `librsvg` |
+| build                        | `zig_0_17` (hook), `pkg-config`, `makeWrapper`, `imagemagick`, `librsvg` |
 | link                         | `sdl3`, `sdl3-image`, `sdl3-ttf`, `libjpeg_turbo`, `dbus`                |
 | runtime, wrapped onto `PATH` | `fontconfig`, `wl-clipboard`, `xclip`, `xdg-utils`, `glib`               |
 
@@ -57,7 +57,7 @@ Useful URL forms:
 | Want                     | URL                                                          |
 | ------------------------ | ------------------------------------------------------------ |
 | track the default branch | `git+https://justaguy.dev/drew/butterview`                   |
-| pin a release tag        | `git+https://justaguy.dev/drew/butterview?ref=v0.4.1`        |
+| pin a release tag        | `git+https://justaguy.dev/drew/butterview?ref=refs/tags/v0.6.3`        |
 | pin a revision           | `git+https://justaguy.dev/drew/butterview?rev=<40-char-sha>` |
 
 Then lock it:
@@ -74,7 +74,7 @@ system: one nixpkgs in the closure instead of two, and no chance of two
 copies of SDL3 being linked in. That is the setting you want almost always.
 
 The trade-off is that the build then depends on _your_ nixpkgs carrying
-`zig_0_16` and the `sdl3*` attributes. If yours is a stable release that
+`zig_0_17` and the `sdl3*` attributes. If yours is a stable release that
 predates them, drop the `follows` line and let upstream's own `nixos-unstable`
 pin build it.
 
@@ -141,9 +141,9 @@ The same package, per user, when you do not want it system-wide:
 For a try-out, a shell, or a machine you do not manage declaratively:
 
 ```bash
-nix run   git+https://justaguy.dev/drew/butterview            # run it once
-nix shell git+https://justaguy.dev/drew/butterview            # put it on PATH
-nix profile install git+https://justaguy.dev/drew/butterview  # install for your user
+nix run   --no-write-lock-file git+https://justaguy.dev/drew/butterview            # run it once
+nix shell --no-write-lock-file git+https://justaguy.dev/drew/butterview            # put it on PATH
+nix profile install --no-write-lock-file git+https://justaguy.dev/drew/butterview  # install for your user
 ```
 
 All three use `packages.<system>.default`, which is `butterview`.
@@ -151,7 +151,7 @@ All three use `packages.<system>.default`, which is `butterview`.
 ## 3. Build and verify
 
 ```bash
-nix build git+https://justaguy.dev/drew/butterview   # -> ./result/bin/butterview
+nix build --no-write-lock-file git+https://justaguy.dev/drew/butterview   # -> ./result/bin/butterview
 ```
 
 Or from a checkout you already have on disk:
@@ -193,9 +193,9 @@ sudo nixos-rebuild switch --flake .#<host> \
   the git tree into the store, so only committed (or `git add`ed) files are
   built. Fork it, add a file, forget to stage it, and the build will not see
   it.
-- **Zig 0.16 specifically.** `zig_0_16` from nixpkgs, not `zig`. If your
+- **Zig 0.17 specifically.** `zig_0_17` from nixpkgs, not `zig`. If your
   nixpkgs carries only another `zig`, the build fails in the hook — bump
-  nixpkgs, or override `zig_0_16`.
+  nixpkgs, or override `zig_0_17`.
 - **Wayland and X11 both work**, chosen at runtime with no flags to set.
   `wl-clipboard` and `xclip` are both wrapped in, so clipboard copy works on
   either session.
@@ -210,9 +210,9 @@ to Zig:
 
 ```nix
 pkgs.butterview.overrideAttrs (old: {
-  version = "0.5.0";
+  version = "0.6.3";
   src = pkgs.fetchzip {
-    url = "https://justaguy.dev/drew/butterview/archive/v0.5.0.tar.gz";
+    url = "https://justaguy.dev/drew/butterview/archive/v0.6.3.tar.gz";
     hash = "sha256-...";   # nix-prefetch-url --unpack <url>
   };
 })
@@ -232,5 +232,5 @@ zcli rebuild       # or: nh os switch, or sudo nixos-rebuild switch --flake .#<h
 
 - Project and README: <https://justaguy.dev/drew/butterview>
 - Tags: <https://justaguy.dev/drew/butterview/tags>
-- Source tarball: <https://justaguy.dev/drew/butterview/archive/v0.4.1.tar.gz>
+- Source tarball: <https://justaguy.dev/drew/butterview/archive/v0.6.3.tar.gz>
 - License: GPL-3.0-or-later

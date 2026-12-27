@@ -13,21 +13,23 @@ and pushes. Do not commit, push, or contact the remote unless asked.
 ## Layout
 
 - `butterview-arch/` is our working tree. No `.git`. This is the code to edit.
-  It started as upstream `4c247056f0cd8989975dd5e3683564993da614f7`
-  (2026-11-06, "consistent readme footer").
+  It is synced to upstream v0.6.3, `96609d0a6855f9b257a0763ef9f2cc85e8d7ce76`
+  (2026-12-21), without upstream's `.forgejo/`, `.mise.toml`, and `push-dev.sh`.
+  Our one source change is the launch behavior in `src/main.zig`: with no
+  real path, the folder view opens on `$HOME`.
 - `upstream/` is a read-only clone of
   `https://justaguy.dev/drew/butterview.git`, branch `main`, for an
   occasional sync. Same role as `dwm-titus/` in dwm-quickshell. Do not
   edit it. Do not commit there. A root sync script is not written yet.
 - `CLAUDE.md`, `memory/`, and `install-scripts/` stay at the workspace root.
-  `install-scripts/deps.sh` installs the Arch packages, including `mise`, then pins Zig 0.16.0 in `mise.toml`. It does not install `extra/zig`.
+  `install-scripts/deps.sh` installs the Arch packages, including `extra/zig`.
 
 ## Stack
 
-- **Language**: Zig 0.16. Root module is `butterview-arch/src/main.zig`.
+- **Language**: Zig 0.17.1 or newer (Arch `extra/zig`). Root module is `butterview-arch/src/main.zig`.
 - **Libraries**: SDL3, SDL3_image, SDL3_ttf, libjpeg-turbo (`turbojpeg`), libdbus. No GTK, no Qt.
-- **Other sources**: `butterview-arch/src/exif.zig`, `gif.zig`, `portal.zig`, `theme.zig`.
-- **Packaging**: root `PKGBUILD` (local Arch package, output in `build/`) and `ensure-zig.install` (mise + Zig 0.16 at build time only). Also `butterview-arch/flake.nix`, `butterview-arch/package.nix`, `butterview-arch/data/`.
+- **Other sources**: `butterview-arch/src/exif.zig`, `gif.zig`, `portal.zig`, `theme.zig`, `c.h`.
+- **Packaging**: root `PKGBUILD` (local Arch package, output in `build/`). Also `butterview-arch/flake.nix`, `butterview-arch/package.nix`, `butterview-arch/data/`.
 
 ## Conventions
 
@@ -55,7 +57,7 @@ bash install-scripts/zig_build.sh
 butterview-arch/zig-out/bin/butterview --shot /tmp/out.png --size 1280x800 path
 ```
 
-Arch packages for a build and a working window: `mise`, `sdl3`, `sdl3_image`, `sdl3_ttf`, `libjpeg-turbo`, `dbus`, `fontconfig`. The compiler is Zig 0.16.0 from mise, not `extra/zig` (that is 0.17).
+Arch packages for a build and a working window: `zig`, `pkgconf`, `sdl3`, `sdl3_image`, `sdl3_ttf`, `libjpeg-turbo`, `dbus`, `fontconfig`. The compiler is `zig` 0.17.1 or newer from `extra`.
 
 Local package, from the repo root:
 

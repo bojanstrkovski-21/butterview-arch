@@ -38,6 +38,7 @@ pub const Decoder = struct {
         const w = std.mem.readInt(u16, bytes[6..8], .little);
         const h = std.mem.readInt(u16, bytes[8..10], .little);
         if (w == 0 or h == 0) return error.NotGif;
+        if (@as(u64, w) * h > 64 * 1024 * 1024) return error.TooLarge;
         const packed_ = bytes[10];
         var pos: usize = 13;
         var global_pal: ?[]const u8 = null;
@@ -135,10 +136,7 @@ pub const Decoder = struct {
                         d.pos += n;
                     }
                     // clip to the canvas
-                    if (rect[0] >= d.w or rect[1] >= d.h) {
-                        rect[2] = 0;
-                        rect[3] = 0;
-                    }
+                    if (rect[0] >= d.w or rect[1] >= d.h) rect = .{ 0, 0, 0, 0 };
                     rect[2] = @min(rect[2], d.w - rect[0]);
                     rect[3] = @min(rect[3], d.h - rect[1]);
                     if (dispose == 3) {
@@ -169,6 +167,11 @@ pub const Decoder = struct {
     fn drawImage(d: *Decoder, r: [4]u16, interlaced: bool, pal: []const u8, transparent: ?u8) bool {
         const min_code = d.byte() orelse return false;
         if (min_code < 2 or min_code > 8) return false;
+        var rgba_pal: [256][4]u8 = @splat(.{ 0, 0, 0, 255 });
+        const npal = @min(256, pal.len / 3);
+        for (0..npal) |pi| {
+            rgba_pal[pi] = .{ pal[pi * 3], pal[pi * 3 + 1], pal[pi * 3 + 2], 255 };
+        }
         const clear: u16 = @as(u16, 1) << @intCast(min_code);
         const eoi = clear + 1;
         var code_size: u5 = @intCast(min_code + 1);
@@ -256,7 +259,7 @@ pub const Decoder = struct {
                 col += 1;
                 out += 1;
                 if (col == rw) {
-                    d.flushRow(r, y, pal, transparent);
+                    d.flushRow(r, y, &rgba_pal, npal, transparent);
                     col = 0;
                     line += 1;
                     if (interlaced) {
@@ -282,19 +285,21 @@ pub const Decoder = struct {
         return true;
     }
 
-    fn flushRow(d: *Decoder, r: [4]u16, y: usize, pal: []const u8, transparent: ?u8) void {
+    fn flushRow(d: *Decoder, r: [4]u16, y: usize, rgba_pal: *const [256][4]u8, npal: usize, transparent: ?u8) void {
         if (y >= r[3]) return;
         const cy = @as(usize, r[1]) + y;
-        var dst = d.canvas[(cy * d.w + r[0]) * 4 ..];
-        const npal = pal.len / 3;
-        for (d.row[0..r[2]], 0..) |ix8, i| {
-            if (transparent != null and ix8 == transparent.?) continue;
-            const ix: usize = ix8;
-            if (ix >= npal) continue;
-            dst[i * 4] = pal[ix * 3];
-            dst[i * 4 + 1] = pal[ix * 3 + 1];
-            dst[i * 4 + 2] = pal[ix * 3 + 2];
-            dst[i * 4 + 3] = 255;
+        const dst = d.canvas[(cy * d.w + r[0]) * 4 ..];
+        const row = d.row[0..r[2]];
+        if (transparent) |tr| {
+            for (row, 0..) |ix8, i| {
+                if (ix8 == tr or ix8 >= npal) continue;
+                dst[i * 4 ..][0..4].* = rgba_pal[ix8];
+            }
+        } else {
+            for (row, 0..) |ix8, i| {
+                if (ix8 >= npal) continue;
+                dst[i * 4 ..][0..4].* = rgba_pal[ix8];
+            }
         }
     }
 };

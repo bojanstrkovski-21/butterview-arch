@@ -4,7 +4,8 @@
 //! Colors from the GTK theme, read the way GTK apps read them: the
 //! `@define-color` lines of the theme's gtk.css. No GTK is linked; it is a
 //! text file. GTK4 (libadwaita names) first, else the GTK3 theme named in
-//! settings.ini (or, on Xfce, in xfconf). A css that only `@import`s
+//! settings.ini (or, on Xfce, in xfconf; on GNOME, Budgie, Cinnamon and
+//! MATE, in gsettings). A css that only `@import`s
 //! another (KDE's GTK bridge, COSMIC's export) is followed one level.
 
 const std = @import("std");
@@ -77,6 +78,7 @@ fn parseColor(raw: []const u8, defs: *const std.StringHashMapUnmanaged([]const u
         const g = number(parts.next() orelse return null);
         const b = number(parts.next() orelse return null);
         const a = if (parts.next()) |p| (std.fmt.parseFloat(f32, std.mem.trim(u8, p, " \t")) catch 1) else 1;
+        // out of range would not fit a byte later
         return .{
             .r = std.math.clamp(r, 0, 255),
             .g = std.math.clamp(g, 0, 255),
@@ -139,11 +141,7 @@ pub fn fromCss(gpa: std.mem.Allocator, css: []const u8) Roles {
 
     var roles: Roles = .{};
     const bg_c = get(&defs, &.{ "window_bg_color", "theme_bg_color", "bg_color" }) orelse return .{};
-    const bg: Rgb = .{
-        .r = @intFromFloat(std.math.clamp(bg_c.r, 0, 255)),
-        .g = @intFromFloat(std.math.clamp(bg_c.g, 0, 255)),
-        .b = @intFromFloat(std.math.clamp(bg_c.b, 0, 255)),
-    };
+    const bg: Rgb = .{ .r = @intFromFloat(bg_c.r), .g = @intFromFloat(bg_c.g), .b = @intFromFloat(bg_c.b) };
     roles.background = bg;
     if (get(&defs, &.{ "window_fg_color", "theme_fg_color", "fg_color", "theme_text_color" })) |t| roles.text = over(t, bg);
     if (get(&defs, &.{ "accent_bg_color", "theme_selected_bg_color", "selected_bg_color" })) |a| roles.accent = over(a, bg);
@@ -158,13 +156,44 @@ pub fn fromCss(gpa: std.mem.Allocator, css: []const u8) Roles {
     return roles;
 }
 
+const c_io = struct {
+    const FILE = opaque {};
+    extern "c" fn fopen(path: [*:0]const u8, mode: [*:0]const u8) ?*FILE;
+    extern "c" fn fread(ptr: [*]u8, size: usize, nmemb: usize, stream: *FILE) usize;
+    extern "c" fn fclose(stream: *FILE) c_int;
+    extern "c" fn fseek(stream: *FILE, offset: c_long, whence: c_int) c_int;
+    extern "c" fn ftell(stream: *FILE) c_long;
+    extern "c" fn access(path: [*:0]const u8, mode: c_int) c_int;
+};
+
 fn readFile(gpa: std.mem.Allocator, path: []const u8) ?[]u8 {
-    return std.Io.Dir.cwd().readFileAlloc(std.Io.Threaded.global_single_threaded.io(), path, gpa, .limited(4 * 1024 * 1024)) catch null;
+    var zbuf: [4096:0]u8 = undefined;
+    const z_slice: ?[:0]u8 = if (path.len < zbuf.len) blk: {
+        @memcpy(zbuf[0..path.len], path);
+        zbuf[path.len] = 0;
+        break :blk zbuf[0..path.len :0];
+    } else null;
+    const alloc_z: ?[:0]u8 = if (z_slice == null) (gpa.dupeSentinel(u8, path, 0) catch return null) else null;
+    defer if (alloc_z) |az| gpa.free(az);
+    const zptr: [*:0]const u8 = if (z_slice) |zs| zs.ptr else alloc_z.?.ptr;
+
+    const f = c_io.fopen(zptr, "rb") orelse return null;
+    defer _ = c_io.fclose(f);
+    if (c_io.fseek(f, 0, 2) != 0) return null;
+    const sz = c_io.ftell(f);
+    if (sz <= 0 or sz > 4 * 1024 * 1024) return null;
+    if (c_io.fseek(f, 0, 0) != 0) return null;
+    const buf = gpa.alloc(u8, @intCast(sz)) catch return null;
+    const got = c_io.fread(buf.ptr, 1, buf.len, f);
+    if (got == 0) {
+        gpa.free(buf);
+        return null;
+    }
+    return if (got == buf.len) buf else (gpa.realloc(buf, got) catch buf[0..got]);
 }
 
-fn exists(path: []const u8) bool {
-    std.Io.Dir.cwd().access(std.Io.Threaded.global_single_threaded.io(), path, .{}) catch return false;
-    return true;
+fn exists(path: [:0]const u8) bool {
+    return c_io.access(path.ptr, 0) == 0;
 }
 
 /// The file named by an `@import` line: `@import url("x.css");`,
@@ -237,11 +266,54 @@ fn parseXfconfTheme(xml: []const u8) []const u8 {
     return val[0..q];
 }
 
+/// The gsettings schema whose `gtk-theme` key names the GTK theme on the
+/// desktops that keep it there and not in settings.ini (GNOME and the
+/// desktops built on it, Cinnamon, MATE), from `$XDG_CURRENT_DESKTOP`;
+/// null elsewhere. The first name in the list that matches wins, so
+/// `Budgie:GNOME` is Budgie.
+pub fn gsettingsSchema(desktop: []const u8) ?[:0]const u8 {
+    var names = std.mem.splitScalar(u8, desktop, ':');
+    while (names.next()) |n| {
+        if (std.ascii.eqlIgnoreCase(n, "X-Cinnamon") or std.ascii.eqlIgnoreCase(n, "Cinnamon"))
+            return "org.cinnamon.desktop.interface";
+        if (std.ascii.eqlIgnoreCase(n, "MATE")) return "org.mate.interface";
+        for ([_][]const u8{ "GNOME", "Budgie", "Pantheon", "Unity" }) |g| {
+            if (std.ascii.eqlIgnoreCase(n, g)) return "org.gnome.desktop.interface";
+        }
+    }
+    return null;
+}
+
+/// A string as `gsettings get` prints it, `'Colloid-Dark'`, without the
+/// quotes; "" for anything else (no output, an error). Points into `out`.
+pub fn parseGsettingsString(out: []const u8) []const u8 {
+    const t = std.mem.trim(u8, out, " \t\r\n");
+    if (t.len < 2 or t[0] != '\'' or t[t.len - 1] != '\'') return "";
+    return t[1 .. t.len - 1];
+}
+
+test gsettingsSchema {
+    try std.testing.expectEqualStrings("org.gnome.desktop.interface", gsettingsSchema("Budgie:GNOME").?);
+    try std.testing.expectEqualStrings("org.gnome.desktop.interface", gsettingsSchema("ubuntu:GNOME").?);
+    try std.testing.expectEqualStrings("org.cinnamon.desktop.interface", gsettingsSchema("X-Cinnamon").?);
+    try std.testing.expectEqualStrings("org.mate.interface", gsettingsSchema("MATE").?);
+    try std.testing.expect(gsettingsSchema("XFCE") == null);
+    try std.testing.expect(gsettingsSchema("KDE") == null);
+    try std.testing.expect(gsettingsSchema("") == null);
+}
+
+test parseGsettingsString {
+    try std.testing.expectEqualStrings("Colloid-Dark", parseGsettingsString("'Colloid-Dark'\n"));
+    try std.testing.expectEqualStrings("", parseGsettingsString(""));
+    try std.testing.expectEqualStrings("", parseGsettingsString("No such schema “org.mate.interface”\n"));
+}
+
 /// The GTK3 theme's gtk.css (gtk-dark.css when dark is preferred and the
 /// theme has one), found through settings.ini under `cfg` (`$XDG_CONFIG_HOME`),
-/// or on Xfce through xfconf there: the user's themes folders first, then
-/// the system's.
-pub fn gtk3ThemePath(gpa: std.mem.Allocator, cfg: []const u8, home: []const u8, data_home: []const u8, desktop: []const u8) ?[:0]u8 {
+/// on Xfce through xfconf there, or by `desktop_theme`, the name the
+/// desktop's own settings give (gsettings, see `gsettingsSchema`): the
+/// user's themes folders first, then the system's.
+pub fn gtk3ThemePath(gpa: std.mem.Allocator, cfg: []const u8, home: []const u8, data_home: []const u8, desktop: []const u8, desktop_theme: []const u8) ?[:0]u8 {
     var settings: Gtk3Settings = .{};
     const ini_path = std.fmt.allocPrint(gpa, "{s}/gtk-3.0/settings.ini", .{cfg}) catch return null;
     defer gpa.free(ini_path);
@@ -253,7 +325,7 @@ pub fn gtk3ThemePath(gpa: std.mem.Allocator, cfg: []const u8, home: []const u8, 
     // is a leftover from some other tool
     var xfconf: ?[]u8 = null;
     defer if (xfconf) |x| gpa.free(x);
-    if (std.ascii.indexOfIgnoreCase(desktop, "xfce") != null) {
+    if (std.ascii.findIgnoreCase(desktop, "xfce") != null) {
         const xml_path = std.fmt.allocPrint(gpa, "{s}/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml", .{cfg}) catch return null;
         defer gpa.free(xml_path);
         xfconf = readFile(gpa, xml_path);
@@ -262,6 +334,9 @@ pub fn gtk3ThemePath(gpa: std.mem.Allocator, cfg: []const u8, home: []const u8, 
             if (n.len > 0) settings.name = n;
         }
     }
+    // GNOME, Budgie, Cinnamon, MATE: gsettings is what their settings
+    // daemon hands GTK apps, so it wins over settings.ini the same way
+    if (desktop_theme.len > 0) settings.name = desktop_theme;
     const name = settings.name;
     if (name.len == 0) return null;
 

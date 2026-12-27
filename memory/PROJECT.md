@@ -1,5 +1,26 @@
 # Project memory
 
+## Session 5: sync to upstream v0.6.3, system Zig
+
+2026-12-27.
+
+**Done:**
+
+- `butterview-arch/` is synced to upstream v0.6.3 (`96609d0`), without `.forgejo/`, `.mise.toml`, and `push-dev.sh`. `upstream/` is fast-forwarded to the same commit.
+- Our one source change is the launch behavior in `src/main.zig`: no argument, `.`, `%f`, or a missing path opens the folder view on `$HOME`.
+- Upstream covers most of the earlier review fixes (their `b32212c`, "fixed edge cases from issue 1").
+- The build uses Arch `extra/zig` 0.17.1. `mise.toml` and `ensure-zig.install` are deleted. `PKGBUILD` is 0.6.3-1. mise's Zig 0.16.0 is uninstalled.
+- ReleaseSafe build passed with Arch Zig. The 0.6.3-1 package was built with the official 0.17.1 tarball and `makepkg -d`; it is installed and the user says it works.
+- Headless `--shot` showed the folder view for no argument, `.`, `%f`, and a missing path, and the viewer for an image, a folder, and two files.
+- `to-do.txt` is rewritten. Sending `drafts/issues/` is closed as overtaken.
+
+**Open:**
+
+- Optional, not in the tree: save the on-screen GIF frame; join the portal threads before quit.
+- `makepkg -s` has not been run since Arch Zig was installed.
+- No sync script.
+- Changes are not committed. The user commits and pushes.
+
 ## Session 4: Arch package, folder view on an empty launch
 
 2026-11-11.
